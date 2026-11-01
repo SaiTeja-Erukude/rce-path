@@ -6,6 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from . import __version__
 from .config import ScanConfig, load_config
 from .ingest import scan
 
@@ -15,7 +16,7 @@ def main(argv: list[str] | None = None) -> int:
         prog="rce-path",
         description="Investigate modeled Python execution paths without executing the target.",
     )
-    parser.add_argument("--version", action="version", version="rce-path 0.1.0")
+    parser.add_argument("--version", action="version", version=f"rce-path {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
     command = commands.add_parser("scan")
     command.add_argument("path")

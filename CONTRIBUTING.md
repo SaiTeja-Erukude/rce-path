@@ -17,6 +17,10 @@ future project datasets split by project and record provenance, revisions, and
 vulnerable/patched labels before tuning. No detection superiority claim follows
 from this fixture suite.
 
+`tests/test_serialization.py` covers the Phase 2 deserialization/loading models,
+including safe controls, aliases, version boundaries, uncertain settings,
+manifest provenance, and non-execution of serialized artifacts.
+
 Provider tests use identical scenarios for both adapters, fake transports, no
 credentials, no model downloads, and no network. Optional live tests are manual
 and use the operator's selected model. Never store keys or raw SDK exceptions in

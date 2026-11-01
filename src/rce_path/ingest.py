@@ -15,6 +15,7 @@ import tokenize
 from pathlib import Path
 
 from .config import ScanConfig, load_config
+from .dependencies import collect_dependencies
 from .findings import Diagnostic, Finding, ScanReport
 
 
@@ -142,6 +143,11 @@ def scan(path: str | os.PathLike[str], config: ScanConfig | None = None) -> Scan
         )
     assert config is not None
     deadline = started + config.scan_timeout_seconds
+    dependencies, dependency_diagnostics, dependency_hashes = collect_dependencies(
+        root, config.max_file_bytes, deadline
+    )
+    diagnostics.extend(dependency_diagnostics)
+    hashes.update(dependency_hashes)
     limits = {
         key: value
         for key, value in config.model_dump().items()
@@ -234,7 +240,12 @@ def scan(path: str | os.PathLike[str], config: ScanConfig | None = None) -> Scan
             encoding, _ = tokenize.detect_encoding(io.BytesIO(content).readline)
             source = content.decode(encoding)
             payload = json.dumps(
-                {"source": source, "file": relative, "config": config.model_dump()}
+                {
+                    "source": source,
+                    "file": relative,
+                    "config": config.model_dump(),
+                    "dependencies": dependencies.model_dump(),
+                }
             )
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -284,7 +295,7 @@ def scan(path: str | os.PathLike[str], config: ScanConfig | None = None) -> Scan
         diagnostic("scan_timeout", "Total scan time budget exhausted.")
     if not config.rules == ScanConfig().rules:
         diagnostic("rule_selection", "Only selected sink rules were analyzed.", incomplete=False)
-    if not hashes and analyzed == 0 and not any(d.affects_completion for d in diagnostics):
+    if analyzed == 0 and not any(d.affects_completion for d in diagnostics):
         diagnostic("no_sources", "No Python files were available for analysis.")
     # Content hashes provide reproducible provenance without invoking git in an untrusted tree.
     report = ScanReport(

@@ -24,7 +24,16 @@ DEFAULT_EXCLUDES = (
     "site-packages",
     ".eggs",
 )
-RULE_IDS = ("python.eval", "python.exec", "os.system", "os.popen", "subprocess.shell")
+RULE_IDS = (
+    "python.eval",
+    "python.exec",
+    "os.system",
+    "os.popen",
+    "subprocess.shell",
+    "pickle.load",
+    "yaml.load",
+    "torch.load",
+)
 
 
 class ScanConfig(BaseModel):
@@ -55,7 +64,7 @@ class ScanConfig(BaseModel):
     @model_validator(mode="after")
     def valid_selection(self) -> ScanConfig:
         if not self.rules or set(self.rules) - set(RULE_IDS):
-            raise ValueError("rules must be a nonempty selection of built-in Phase 1 rules")
+            raise ValueError("rules must be a nonempty selection of built-in rules")
         if self.ai_enabled and not self.ai_model:
             raise ValueError("an explicit ai_model is required when AI is enabled")
         if any(not item or "\\" in item for item in self.excludes):

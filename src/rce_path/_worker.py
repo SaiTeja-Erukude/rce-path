@@ -87,6 +87,7 @@ def memory_limit(megabytes: int) -> None:
 
 def main() -> None:
     from rce_path.config import ScanConfig
+    from rce_path.dependencies import DependencyContext
     from rce_path.flow import Analyzer
 
     request = json.loads(sys.stdin.buffer.read(25_000_000))
@@ -101,7 +102,8 @@ def main() -> None:
             count += 1
             if count > config.max_ast_nodes:
                 raise ValueError("AST node budget exhausted")
-        findings, diagnostics = Analyzer(source, file, config).analyze(tree)
+        dependencies = DependencyContext.model_validate(request.get("dependencies", {}))
+        findings, diagnostics = Analyzer(source, file, config, dependencies).analyze(tree)
         payload = {
             "findings": [f.model_dump() for f in findings],
             "diagnostics": [d.model_dump() for d in diagnostics],

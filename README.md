@@ -29,6 +29,7 @@ print(report.summary)
 ## Features
 
 - Detects `eval`, `exec`, OS shell calls, and subprocess shell execution.
+- Models `pickle`, unsafe YAML loaders, and version-aware `torch.load` calls.
 - Tracks parameters, Flask request data, and local inputs through assignments,
   branches, and bounded loops.
 - Exports evidence, assumptions, coverage diagnostics, and stable fingerprints.
@@ -41,5 +42,8 @@ Static findings require human review. Remote AI code transmission requires
 [Usage & limitations](docs/usage.md) · [Configuration](examples/rce-path.toml) ·
 [AI providers](docs/providers.md) · [Contributing](CONTRIBUTING.md) ·
 [Publishing](docs/releasing.md)
+
+See [deserialization models](docs/serialization.md) for loader settings,
+dependency-version evidence, and coverage limits.
 
 Author: Sai Teja Erukude.

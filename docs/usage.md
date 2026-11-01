@@ -2,7 +2,8 @@
 
 Investigate potentially untrusted Python inputs reaching execution sinks, with
 reproducible source locations and ordered static evidence. Built for researchers
-reviewing local checkouts. **Phase 1, version 0.1.0; Python 3.11+.**
+reviewing local checkouts. **Phase 1 plus Phase 2 deserialization/loading models,
+version 0.1.1; Python 3.11+.**
 
 Author: Sai Teja Erukude. License: MIT. Uses the src layout, Hatch builds, typed API,
 pytest, and trusted publishing conventions of `rai-audit`.
@@ -22,7 +23,7 @@ python -m pip install ".[ollama]"  # optional official Ollama client
 ```
 
 After publishing, the equivalent PyPI installation is `pip install rce-path`.
-The static scanner needs only Pydantic; it does not load either AI SDK.
+The static scanner uses Pydantic and Packaging; it does not load either AI SDK.
 
 ## Quick start
 
@@ -70,9 +71,20 @@ file spans (columns are AST UTF-8 byte offsets, zero based), source category,
 evidence tier, ordered evidence, assumptions, unresolved calls, and review state.
 `network_source_modeled` means a modeled network input, with authentication and
 deployment still unknown. Fingerprints exclude AI annotations and absolute roots.
-Content hashes cover read source files; revision is unknown unless supplied by a
-future trusted provenance integration. Dependency-version provenance is empty in
-Phase 1 because its rules are not dependency-version-sensitive.
+Content hashes cover read source files and supported dependency manifests;
+revision is unknown unless supplied by a future trusted provenance integration.
+Deserialization findings include dependency-version declarations and their origin.
+Declarations do not prove which version is installed.
+
+## Deserialization and checkpoint models
+
+Phase 2 adds `pickle.load(s)`, unsafe/version-dependent PyYAML loaders, and
+`torch.load` with explicit `weights_only`, custom pickle modules, and the
+version-dependent default. Unknown versions and settings remain uncertainties.
+The scanner reads bounded root `pyproject.toml` and `requirements.txt` declarations
+as data, without installing dependencies or loading artifacts. JSON, Markdown,
+and optional AI evidence include dependency provenance. See
+[deserialization models](serialization.md) for supported variants and limitations.
 
 ## Safety, completion, and coverage
 
@@ -161,9 +173,8 @@ See [CONTRIBUTING.md](../CONTRIBUTING.md) and [release instructions](releasing.m
 for TestPyPI, PyPI trusted publishing, and the version/tag checks. Nothing in a
 normal scan uploads code. No publishing occurs when running the tests/build.
 
-The full [specification](../rce-path_spec.md) guides module boundaries. Phase 2 will
-add bounded local call summaries, deserialization/version-aware rules, framework
-and process models, independent AI review, evaluation, and SARIF. Phase 3 will add
-separate human-approved validation and evidence bundles. Those phases are not
-implemented in this release. Phase 1's P1 external rule-file enhancement is deferred.
+Remaining Phase 2 work includes bounded local call summaries, framework and
+process models, independent AI review, evaluation, and SARIF. Phase 3 will add
+separate human-approved validation and evidence bundles. These remaining features
+are not implemented. Phase 1's P1 external rule-file enhancement is deferred.
 

@@ -59,6 +59,12 @@ def markdown(report: ScanReport) -> str:
                     for step in finding.unresolved_edges
                 ]
             )
+        if finding.dependencies:
+            lines.extend(["", "Dependency evidence:", ""])
+            lines.extend(
+                f"- {inert(name)}: {inert(provenance)}"
+                for name, provenance in finding.dependencies.items()
+            )
         review = report.ai_reviews.get(finding.fingerprint)
         if review:
             lines.extend(
@@ -80,7 +86,7 @@ def markdown(report: ScanReport) -> str:
     lines.extend(
         [
             "",
-            "Unsupported scope: cross-function/cross-file flow, dynamic dispatch, deserialization, framework models beyond Flask, and executable/interpreter selection with shell=False.",
+            "Unsupported scope: cross-function/cross-file flow, dynamic dispatch, custom deserializers/loaders, framework models beyond Flask, and executable/interpreter selection with shell=False.",
             "",
         ]
     )

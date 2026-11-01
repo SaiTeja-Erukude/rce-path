@@ -1,5 +1,5 @@
 [scan]
-rules = ["python.eval", "python.exec", "os.system", "os.popen", "subprocess.shell"]
+rules = ["python.eval", "python.exec", "os.system", "os.popen", "subprocess.shell", "pickle.load", "yaml.load", "torch.load"]
 excludes = [".git", ".venv", "venv", "__pycache__", "build", "dist", "node_modules", "site-packages"]
 max_file_bytes = 1000000
 max_files = 10000

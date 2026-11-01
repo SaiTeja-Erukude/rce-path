@@ -25,8 +25,10 @@ def main() -> None:
         target.write_text(
             "from pathlib import Path\n"
             f"Path({str(marker)!r}).write_text('never execute')\n"
-            "from flask import request\nimport os\n"
+            "from flask import request\nimport os\nimport pickle\nimport yaml\nimport torch\n"
             "def view():\n    command = request.args['command']\n    os.system(command)\n"
+            "    pickle.loads(request.data)\n    yaml.unsafe_load(request.data)\n"
+            "    torch.load(request.args['path'], weights_only=False)\n"
         )
         output = directory / "report.json"
         result = subprocess.run(
@@ -37,11 +39,17 @@ def main() -> None:
         assert result.returncode == 0, result.stderr.decode()
         report = json.loads(output.read_text())
         assert report["status"] == "completed"
-        assert len(report["findings"]) == 1
-        finding = report["findings"][0]
-        assert finding["source_category"] == "network_request"
-        assert finding["evidence_tier"] == "static_path"
-        assert finding["steps"][-1]["kind"] == "sink"
+        assert {f["rule_id"] for f in report["findings"]} == {
+            "os.system",
+            "pickle.load",
+            "yaml.load",
+            "torch.load",
+        }
+        assert len(report["findings"]) == 4
+        for finding in report["findings"]:
+            assert finding["source_category"] == "network_request"
+            assert finding["evidence_tier"] == "static_path"
+            assert finding["steps"][-1]["kind"] == "sink"
         assert not marker.exists()
         print(
             f"Installed rce-path {rce_path.__version__}: CLI, static path, typed marker, and non-execution verified."

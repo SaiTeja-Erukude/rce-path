@@ -10,8 +10,10 @@ from typing import Any, Literal
 
 from .cfg import Builder
 from .config import ScanConfig
+from .dependencies import DependencyContext
 from .findings import Diagnostic, EvidenceStep, Finding, Location, SourceCategory, fingerprint
 from .rules import SINK_RULES, argument, shell_argument
+from .serialization import Setting, assess
 from .symbols import assigned_names, imports, scope_bindings
 
 
@@ -47,10 +49,17 @@ def unique(items: tuple) -> tuple:
 
 
 class Analyzer:
-    def __init__(self, source: str, file: str, config: ScanConfig) -> None:
+    def __init__(
+        self,
+        source: str,
+        file: str,
+        config: ScanConfig,
+        dependencies: DependencyContext | None = None,
+    ) -> None:
         self.source = source
         self.file = file
         self.config = config
+        self.dependencies = dependencies or DependencyContext()
         self.findings: dict[str, Finding] = {}
         self.diagnostics: list[Diagnostic] = []
         self.steps_taken = 0
@@ -334,6 +343,35 @@ class Analyzer:
         if rule is None:
             return False
         assumptions = ["Static overapproximation; feasibility requires human review."]
+        dependency_evidence: dict[str, str] = {}
+        if rule.serialization:
+
+            def lookup(node: ast.expr) -> Setting:
+                value = self.expression(node, env)
+                return Setting(value.known, value.constant, value.symbol)
+
+            assessment = assess(call, symbol or "", lookup, self.dependencies)
+            if assessment.diagnostic or assessment.uncertain:
+                self.diagnostic(
+                    assessment.diagnostic or "deserialization_uncertainty",
+                    assessment.assumptions[-1],
+                    call,
+                )
+            if not assessment.emit:
+                if assessment.dependency:
+                    self.diagnostic(
+                        "deserialization_control",
+                        assessment.assumptions[-1]
+                        + " "
+                        + self.dependencies.provenance(assessment.dependency),
+                        call,
+                    )
+                return True
+            assumptions.extend(assessment.assumptions)
+            if assessment.dependency:
+                dependency_evidence[assessment.dependency] = self.dependencies.provenance(
+                    assessment.dependency
+                )
         if self.resolve(call.func, env) != symbol:
             assumptions.append("Sink identity depends on a conditional alias binding.")
         if rule.requires_shell and symbol not in {
@@ -367,7 +405,12 @@ class Analyzer:
         sink_step = self.step(
             call, "sink", f"{symbol}: argument {ast.unparse(arg) if arg else '<unresolved>'}"
         )
-        if (value.known or value.literal_only) and not value.unresolved and not value.traces:
+        if (
+            not rule.serialization
+            and (value.known or value.literal_only)
+            and not value.unresolved
+            and not value.traces
+        ):
             return True  # literal-only negative control, still covered by the sink model
         paths: tuple[Trace | None, ...] = value.traces or (None,)
         for trace in paths:
@@ -399,6 +442,7 @@ class Analyzer:
                 conditions=trace.conditions if trace else (),
                 assumptions=unique(tuple(assumptions)),
                 unresolved_edges=value.unresolved,
+                dependencies=dependency_evidence,
             )
             old = self.findings.get(identity)
             if old:

@@ -9,7 +9,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 SCHEMA_VERSION = "1.0"
-RULE_VERSION = "0.1.0"
+RULE_VERSION = "0.2.0"
 SourceCategory = Literal["caller_parameter", "network_request", "local_input", "unknown"]
 
 
@@ -68,7 +68,7 @@ class Finding(Record):
 
 class ScanReport(Record):
     schema_version: str = SCHEMA_VERSION
-    tool_version: str = "0.1.0"
+    tool_version: str = "0.1.1"
     rule_version: str = RULE_VERSION
     root: str
     status: Literal["completed", "incomplete", "error"]

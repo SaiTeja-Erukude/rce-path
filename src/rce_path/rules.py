@@ -14,9 +14,41 @@ class SinkRule:
     argument_names: tuple[str, ...]
     impact: str
     requires_shell: bool = False
+    serialization: bool = False
 
 
 SINK_RULES = (
+    SinkRule(
+        "pickle.load",
+        ("pickle.load", "pickle.loads", "_pickle.load", "_pickle.loads"),
+        0,
+        ("file", "data"),
+        "Potential code execution during deserialization",
+        serialization=True,
+    ),
+    SinkRule(
+        "yaml.load",
+        (
+            "yaml.load",
+            "yaml.load_all",
+            "yaml.unsafe_load",
+            "yaml.unsafe_load_all",
+            "yaml.full_load",
+            "yaml.full_load_all",
+        ),
+        0,
+        ("stream",),
+        "Potential code execution during YAML deserialization",
+        serialization=True,
+    ),
+    SinkRule(
+        "torch.load",
+        ("torch.load",),
+        0,
+        ("f",),
+        "Potential code execution during checkpoint loading",
+        serialization=True,
+    ),
     SinkRule("python.eval", ("builtins.eval",), 0, ("source",), "Potential code execution"),
     SinkRule(
         "python.exec", ("builtins.exec",), 0, ("source", "object"), "Potential code execution"

@@ -56,6 +56,7 @@ class EvidenceBundle(Record):
     evidence: tuple[EvidenceStep, ...]
     assumptions: tuple[str, ...]
     limitations: tuple[str, ...]
+    dependencies: dict[str, str] = Field(default_factory=dict)
 
     @classmethod
     def from_finding(cls, finding: Finding, content_hash: str) -> EvidenceBundle:
@@ -65,6 +66,7 @@ class EvidenceBundle(Record):
             content_hash=content_hash,
             evidence=finding.steps + finding.unresolved_edges,
             assumptions=finding.assumptions,
+            dependencies=finding.dependencies,
             limitations=(
                 "Intraprocedural static overapproximation; no validation performed.",
                 "Secret redaction is best effort and can miss unknown formats.",

@@ -1,6 +1,12 @@
 # Releasing rce-path
 
-The repository builds version 0.1.0 as a wheel and source distribution. Before a
+The release version is declared only in `pyproject.toml` under `[project].version`.
+The build, package API, CLI, and reports all use that value. Installed packages
+read distribution metadata; source checkouts read their own project file, even
+when the environment has older installed metadata. Schema and rule versions
+describe separate compatibility contracts and are maintained independently.
+
+The repository builds a wheel and source distribution. Before a
 public release, verify availability/ownership of the normalized name `rce-path`
 on PyPI and TestPyPI. Configure the repository URL in project metadata after the
 actual GitHub repository exists. The publishing workflow lives in
@@ -39,20 +45,23 @@ For GitHub/PyPI trusted publishing:
 2. Configure a pending/active PyPI publisher for `rce-path`, the repository owner
    and name, workflow `publish.yml`, and environment `pypi`.
 3. Create/protect the GitHub `pypi` environment with required reviewers.
-4. Ensure `pyproject.toml`, `rce_path.__version__`, CLI version, and report version
-   agree; tag the commit `rce-path-v0.1.0` and push that tag.
+4. Update `[project].version` in `pyproject.toml`; the release-version test checks
+   that the package, CLI, and report agree. Tag the commit `rce-path-v<version>`
+   and push that tag.
 5. The workflow verifies version, runs tests/checks, builds and checks artifacts,
    then publishes through OIDC. It does not use a stored PyPI API token.
 
 The workflow is present but needs a GitHub repository and PyPI publisher setup.
 Use a new version for each upload; PyPI does not allow overwriting a release.
 
-After configuring the publisher, commit and push your changes, then publish 0.1.0:
+After configuring the publisher, commit and push your changes, then publish the
+declared version:
 
 ```bash
 git push origin main
-git tag rce-path-v0.1.0
-git push origin rce-path-v0.1.0
+release_tag="rce-path-v$(python -c 'import rce_path; print(rce_path.__version__)')"
+git tag "$release_tag"
+git push origin "$release_tag"
 ```
 
 A normal branch push runs CI; publishing runs on `rce-path-v*` tags. The tag's

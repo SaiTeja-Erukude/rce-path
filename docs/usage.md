@@ -2,8 +2,8 @@
 
 Investigate potentially untrusted Python inputs reaching execution sinks, with
 reproducible source locations and ordered static evidence. Built for researchers
-reviewing local checkouts. **Phase 1 plus Phase 2 loading, entry-point, and process models,
-version 0.1.1; Python 3.11+.**
+reviewing local checkouts. **Phase 1 plus Phase 2 loading, entry-point, and process
+models; Python 3.11+.** Run `rce-path --version` to see the release version.
 
 Author: Sai Teja Erukude. License: MIT. Uses the src layout, Hatch builds, typed API,
 pytest, and trusted publishing conventions of `rai-audit`.

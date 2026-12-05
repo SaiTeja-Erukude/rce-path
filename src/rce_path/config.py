@@ -30,6 +30,8 @@ RULE_IDS = (
     "os.system",
     "os.popen",
     "subprocess.shell",
+    "subprocess.executable",
+    "subprocess.interpreter",
     "pickle.load",
     "yaml.load",
     "torch.load",

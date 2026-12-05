@@ -9,7 +9,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 SCHEMA_VERSION = "1.0"
-RULE_VERSION = "0.2.0"
+RULE_VERSION = "0.3.0"
 SourceCategory = Literal["caller_parameter", "network_request", "local_input", "unknown"]
 
 

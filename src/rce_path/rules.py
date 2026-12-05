@@ -5,6 +5,8 @@ from __future__ import annotations
 import ast
 from dataclasses import dataclass
 
+from .processes import PROCESS_NAMES
+
 
 @dataclass(frozen=True)
 class SinkRule:
@@ -18,6 +20,20 @@ class SinkRule:
 
 
 SINK_RULES = (
+    SinkRule(
+        "subprocess.executable",
+        PROCESS_NAMES,
+        0,
+        ("args",),
+        "Potential execution of an attacker-selected program",
+    ),
+    SinkRule(
+        "subprocess.interpreter",
+        PROCESS_NAMES,
+        0,
+        ("args",),
+        "Potential code execution through an explicit interpreter",
+    ),
     SinkRule(
         "pickle.load",
         ("pickle.load", "pickle.loads", "_pickle.load", "_pickle.loads"),

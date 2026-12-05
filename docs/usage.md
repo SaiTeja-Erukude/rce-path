@@ -2,7 +2,7 @@
 
 Investigate potentially untrusted Python inputs reaching execution sinks, with
 reproducible source locations and ordered static evidence. Built for researchers
-reviewing local checkouts. **Phase 1 plus Phase 2 deserialization/loading models,
+reviewing local checkouts. **Phase 1 plus Phase 2 loading, entry-point, and process models,
 version 0.1.1; Python 3.11+.**
 
 Author: Sai Teja Erukude. License: MIT. Uses the src layout, Hatch builds, typed API,
@@ -54,7 +54,8 @@ and `to_markdown()`; public records are validated, typed Pydantic models.
 - `os.system`/`os.popen`, including module/from imports and assignment aliases.
 - `subprocess.run`, `call`, `check_call`, `check_output`, `Popen` with shell execution;
   `getoutput` and `getstatusoutput` always imply shell execution. Unknown shell
-  values carry an explicit condition. `shell=False` scenarios produce limitations.
+  values carry an explicit condition. Phase 2 process models cover selected
+  `shell=False` executable and interpreter flows.
 - Function parameters, Flask `request.args`, `request.form`, `request.data`, and
   `request.get_data()`. Environment, CLI, stdin, and file reads are local input.
 - Assignments, reassignment, concatenation, f-strings, branches, early returns,
@@ -85,6 +86,18 @@ The scanner reads bounded root `pyproject.toml` and `requirements.txt` declarati
 as data, without installing dependencies or loading artifacts. JSON, Markdown,
 and optional AI evidence include dependency provenance. See
 [deserialization models](serialization.md) for supported variants and limitations.
+
+## Framework and process models
+
+FastAPI routes add modeled query/path/body inputs, explicit input markers, and
+typed request APIs. Selected Django request APIs require a resolved `HttpRequest`
+annotation. Dependency-injected values retain caller-only provenance.
+
+`subprocess.executable` and `subprocess.interpreter` cover controlled program
+selection and explicit interpreter code/module/script arguments when `shell` is
+false or omitted. Ordinary arguments to fixed programs remain negative controls.
+Both rules can be selected independently in configuration. See
+[supported models and limitations](entrypoints-processes.md) for details.
 
 ## Safety, completion, and coverage
 
@@ -173,8 +186,8 @@ See [CONTRIBUTING.md](../CONTRIBUTING.md) and [release instructions](releasing.m
 for TestPyPI, PyPI trusted publishing, and the version/tag checks. Nothing in a
 normal scan uploads code. No publishing occurs when running the tests/build.
 
-Remaining Phase 2 work includes bounded local call summaries, framework and
-process models, independent AI review, evaluation, and SARIF. Phase 3 will add
+Remaining Phase 2 work includes bounded local call summaries, independent AI
+review, evaluation, and SARIF. Phase 3 will add
 separate human-approved validation and evidence bundles. These remaining features
 are not implemented. Phase 1's P1 external rule-file enhancement is deferred.
 

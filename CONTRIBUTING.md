@@ -21,6 +21,12 @@ from this fixture suite.
 including safe controls, aliases, version boundaries, uncertain settings,
 manifest provenance, and non-execution of serialized artifacts.
 
+`tests/test_entrypoints.py` and `tests/test_processes.py` cover Phase 2 FastAPI
+inputs, typed request APIs, executable/interpreter selection, ordinary-argument
+negative controls, aliases, shadowing, unresolved mutations, and report/CLI
+integration. The two formerly unsupported shell-false fixtures in
+`tests/fixtures/phase1.json` now expect modeled paths under the new process rules.
+
 Provider tests use identical scenarios for both adapters, fake transports, no
 credentials, no model downloads, and no network. Optional live tests are manual
 and use the operator's selected model. Never store keys or raw SDK exceptions in

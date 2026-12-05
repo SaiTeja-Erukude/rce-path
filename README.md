@@ -32,6 +32,9 @@ print(report.summary)
 - Models `pickle`, unsafe YAML loaders, and version-aware `torch.load` calls.
 - Tracks parameters, Flask request data, and local inputs through assignments,
   branches, and bounded loops.
+- Models FastAPI route inputs and typed FastAPI/Django request APIs.
+- Detects controlled executables and explicit interpreter payloads even with
+  `shell=False`, while keeping ordinary process arguments as negative controls.
 - Exports evidence, assumptions, coverage diagnostics, and stable fingerprints.
 - Supports optional OpenAI and Ollama reviews.
 
@@ -45,5 +48,7 @@ Static findings require human review. Remote AI code transmission requires
 
 See [deserialization models](docs/serialization.md) for loader settings,
 dependency-version evidence, and coverage limits.
+See [framework and process models](docs/entrypoints-processes.md) for supported
+entry points, interpreter arguments, and limitations.
 
 Author: Sai Teja Erukude.

@@ -11,8 +11,17 @@ from typing import Any, Literal
 from .cfg import Builder
 from .config import ScanConfig
 from .dependencies import DependencyContext
+from .entrypoints import (
+    DEPENDENCIES,
+    INPUT_MARKERS,
+    ParameterKind,
+    is_fastapi_route,
+    parameter_kind,
+    request_source,
+)
 from .findings import Diagnostic, EvidenceStep, Finding, Location, SourceCategory, fingerprint
-from .rules import SINK_RULES, argument, shell_argument
+from .processes import PROCESS_NAMES, interpreter_slots
+from .rules import SINK_RULES, SinkRule, argument, shell_argument
 from .serialization import Setting, assess
 from .symbols import assigned_names, imports, scope_bindings
 
@@ -34,6 +43,7 @@ class Value:
     unresolved: tuple[EvidenceStep, ...] = ()
     literal_only: bool = False
     alternatives: tuple[str, ...] = ()
+    elements: tuple[Value, ...] | None = None
 
 
 EMPTY = Value()
@@ -64,6 +74,7 @@ class Analyzer:
         self.diagnostics: list[Diagnostic] = []
         self.steps_taken = 0
         self.scope = "<module>"
+        self.parameter_models: dict[ast.AST, dict[str, ParameterKind]] = {}
 
     def diagnostic(
         self, code: str, message: str, node: ast.AST | None = None, incomplete: bool = False
@@ -138,6 +149,13 @@ class Analyzer:
                 + ((left.symbol,) if left.symbol else ())
                 + ((right.symbol,) if right.symbol else ())
             )[:64],
+            elements=(
+                tuple(self.merge(a, b) for a, b in zip(left.elements, right.elements, strict=True))
+                if left.elements is not None
+                and right.elements is not None
+                and len(left.elements) == len(right.elements)
+                else None
+            ),
         )
 
     def join(self, left: Environment, right: Environment) -> Environment:
@@ -163,7 +181,16 @@ class Analyzer:
                 "evidence_limit", "Unresolved evidence exceeded its step budget.", node, True
             )
             unresolved = unresolved[: self.config.max_evidence_steps - 1]
-        return replace(value, traces=tuple(updated), unresolved=unresolved)
+        return replace(
+            value,
+            traces=tuple(updated),
+            unresolved=unresolved,
+            elements=(
+                tuple(self.advance(item, node, kind, description) for item in value.elements)
+                if value.elements is not None
+                else None
+            ),
+        )
 
     def source_value(self, node: ast.AST, category: SourceCategory, label: str) -> Value:
         step = self.step(node, "source", label)
@@ -182,14 +209,44 @@ class Analyzer:
         if isinstance(node, ast.Name):
             if node.id in env:
                 return env[node.id].symbol
-            return f"builtins.{node.id}" if node.id in {"eval", "exec", "input", "open"} else None
+            return (
+                f"builtins.{node.id}"
+                if node.id
+                in {"eval", "exec", "input", "open", "str", "bytes", "int", "float", "bool"}
+                else None
+            )
         if isinstance(node, ast.Attribute):
             parent = self.resolve(node.value, env)
             return f"{parent}.{node.attr}" if parent else None
+        if isinstance(node, ast.Await):
+            return self.resolve(node.value, env)
+        if isinstance(node, ast.Call):
+            callee = self.resolve(node.func, env)
+            return callee if request_source(callee) else None
         return None
 
     def external_source(self, node: ast.expr, env: Environment) -> Value | None:
         symbol = self.resolve(node, env)
+        source_symbol = self.resolve(node.func, env) if isinstance(node, ast.Call) else symbol
+        if request_source(source_symbol):
+            if isinstance(node, ast.Name) and env[node.id].traces:
+                return env[node.id]
+            parent: Value | None = None
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                parent = self.expression(node.func.value, env)
+            elif isinstance(node, ast.Attribute):
+                parent = self.expression(node.value, env)
+            if parent and parent.traces:
+                return self.advance(
+                    replace(parent, symbol=source_symbol),
+                    node,
+                    "request_access",
+                    f"Modeled {source_symbol}",
+                )
+            return replace(
+                self.source_value(node, "network_request", f"Modeled {source_symbol}"),
+                symbol=source_symbol,
+            )
         if symbol in {"flask.request.args", "flask.request.form", "flask.request.data"}:
             if isinstance(node, ast.Name) and env[node.id].traces:
                 return env[node.id]
@@ -229,11 +286,16 @@ class Analyzer:
             return EMPTY
         external = self.external_source(node, env)
         if external:
+            if isinstance(node, ast.Call):
+                for item in node.args + [kw.value for kw in node.keywords]:
+                    self.expression(item, env)
             return external
         if isinstance(node, ast.Name):
             return env.get(node.id, Value(symbol=self.resolve(node, env)))
         if isinstance(node, ast.Constant):
             return Value(known=True, constant=node.value, literal_only=True)
+        if isinstance(node, ast.Await):
+            return self.expression(node.value, env)
         if isinstance(node, ast.Attribute):
             base = self.expression(node.value, env)
             return replace(
@@ -243,12 +305,20 @@ class Analyzer:
                 constant=None,
                 literal_only=False,
                 alternatives=self.candidates(node, env),
+                elements=None,
             )
         if isinstance(node, ast.Subscript):
             base = self.expression(node.value, env)
             self.expression(node.slice, env)
+            if (
+                base.elements is not None
+                and isinstance(node.slice, ast.Constant)
+                and type(node.slice.value) is int
+                and -len(base.elements) <= node.slice.value < len(base.elements)
+            ):
+                return self.advance(base.elements[node.slice.value], node, "index", "Indexed value")
             return self.advance(
-                replace(base, symbol=None, known=False, alternatives=()),
+                replace(base, symbol=None, known=False, alternatives=(), elements=None),
                 node,
                 "index",
                 "Indexed value",
@@ -271,6 +341,12 @@ class Analyzer:
                 return EMPTY
             if symbol == "builtins.open":
                 return Value(symbol="local.file")
+            if symbol in {"fastapi.FastAPI", "fastapi.APIRouter"}:
+                return Value(symbol="fastapi.route_owner")
+            if symbol in DEPENDENCIES:
+                return Value(symbol="fastapi.dependency")
+            if symbol in INPUT_MARKERS:
+                return Value(symbol="fastapi.input")
             # Conversions/escaping and all other unknown calls stop the path. They are
             # never declared sanitizers. Keep the unresolved edge and disclose coverage.
             step = self.step(
@@ -288,6 +364,21 @@ class Analyzer:
                     "evidence_limit", "Unknown call evidence exceeded its step budget.", node, True
                 )
                 unresolved = unresolved[: self.config.max_evidence_steps - 2] + (step,)
+            # Unknown calls can mutate containers passed by reference, including
+            # method receivers. Forget precise slots across these unresolved edges.
+            references = list(node.args) + [kw.value for kw in node.keywords]
+            if isinstance(node.func, ast.Attribute):
+                references.append(node.func.value)
+            if any(
+                isinstance(ref, ast.Name) and env.get(ref.id, EMPTY).elements is not None
+                for ref in references
+            ):
+                self.diagnostic(
+                    "unsupported_mutation", "Unknown call may mutate container contents.", node
+                )
+                for name, previous in list(env.items()):
+                    if previous.elements is not None:
+                        env[name] = Value(unresolved=unresolved)
             return Value(unresolved=unresolved)
         if isinstance(
             node, (ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
@@ -306,6 +397,26 @@ class Analyzer:
                             nested[param.arg] = EMPTY
                     self.detect_sink(child, self.resolve(child.func, nested), nested)
             return EMPTY
+        if isinstance(node, (ast.List, ast.Tuple)) and not any(
+            isinstance(item, ast.Starred) for item in node.elts
+        ):
+            elements = tuple(self.expression(item, env) for item in node.elts)
+            combined = elements[0] if elements else Value(literal_only=True)
+            for element_value in elements[1:]:
+                combined = self.merge(combined, element_value)
+            return self.advance(
+                replace(
+                    combined,
+                    symbol=None,
+                    known=False,
+                    constant=None,
+                    alternatives=(),
+                    elements=elements,
+                ),
+                node,
+                "expression",
+                f"{type(node).__name__} combines values",
+            )
         merged: Value | None = None
         for child in ast.iter_child_nodes(node):
             if isinstance(child, ast.expr):
@@ -327,18 +438,46 @@ class Analyzer:
             ),
         ):
             return self.advance(
-                replace(merged, symbol=None, known=False, constant=None, alternatives=()),
+                replace(
+                    merged, symbol=None, known=False, constant=None, alternatives=(), elements=None
+                ),
                 node,
                 "expression",
                 f"{type(node).__name__} combines values",
             )
         return replace(
-            merged, symbol=None, known=False, constant=None, alternatives=(), literal_only=False
+            merged,
+            symbol=None,
+            known=False,
+            constant=None,
+            alternatives=(),
+            literal_only=False,
+            elements=None,
         )
 
     def detect_sink(self, call: ast.Call, symbol: str | None, env: Environment) -> bool:
+        if symbol in PROCESS_NAMES:
+            shell_node = shell_argument(call, symbol)
+            shell = (
+                self.expression(shell_node, env)
+                if shell_node
+                else Value(known=True, constant=False)
+            )
+            if (
+                shell.known
+                and not bool(shell.constant)
+                and not any(kw.arg is None for kw in call.keywords)
+            ):
+                return self.detect_process(call, symbol, env)
         rule = next(
-            (r for r in SINK_RULES if symbol in r.names and r.id in self.config.rules), None
+            (
+                r
+                for r in SINK_RULES
+                if symbol in r.names
+                and r.id in self.config.rules
+                and r.id not in {"subprocess.executable", "subprocess.interpreter"}
+            ),
+            None,
         )
         if rule is None:
             return False
@@ -388,12 +527,7 @@ class Analyzer:
                 if any(kw.arg is None for kw in call.keywords):
                     assumptions.append("Expanded keyword arguments may enable shell execution.")
                 else:
-                    self.diagnostic(
-                        "unsupported_process_execution",
-                        "shell=False/default does not establish safety; executable and explicit interpreter flows are Phase 2.",
-                        call,
-                    )
-                    return True
+                    return self.detect_process(call, symbol or "", env)
             elif not shell.known:
                 assumptions.append("Shell execution depends on an unresolved shell argument.")
         arg = argument(call, rule)
@@ -402,6 +536,21 @@ class Analyzer:
                 "unresolved_sink_argument", "Sink argument is missing or expanded.", call
             )
         value = self.expression(arg, env)
+        return self.record_sink(
+            call, symbol, env, rule, arg, value, assumptions, dependency_evidence
+        )
+
+    def record_sink(
+        self,
+        call: ast.Call,
+        symbol: str | None,
+        env: Environment,
+        rule: SinkRule,
+        arg: ast.expr | None,
+        value: Value,
+        assumptions: list[str],
+        dependency_evidence: dict[str, str] | None = None,
+    ) -> bool:
         sink_step = self.step(
             call, "sink", f"{symbol}: argument {ast.unparse(arg) if arg else '<unresolved>'}"
         )
@@ -442,7 +591,7 @@ class Analyzer:
                 conditions=trace.conditions if trace else (),
                 assumptions=unique(tuple(assumptions)),
                 unresolved_edges=value.unresolved,
-                dependencies=dependency_evidence,
+                dependencies=dependency_evidence or {},
             )
             old = self.findings.get(identity)
             if old:
@@ -465,6 +614,104 @@ class Analyzer:
             self.findings[identity] = finding
         return True
 
+    def detect_process(self, call: ast.Call, symbol: str, env: Environment) -> bool:
+        rules = {rule.id: rule for rule in SINK_RULES}
+        arg = argument(call, rules["subprocess.executable"])
+        if arg is None:
+            self.diagnostic(
+                "unresolved_sink_argument", "Process argv is missing or expanded.", call
+            )
+        value = self.expression(arg, env)
+        override = next((kw.value for kw in call.keywords if kw.arg == "executable"), None)
+        if override is None and symbol == "subprocess.Popen" and len(call.args) > 2:
+            override = call.args[2]
+        executable = self.expression(override, env) if override else EMPTY
+        if executable.known and executable.constant is None:
+            override = None
+        head = value.elements[0] if value.elements else value
+        selected = executable if override is not None else head
+        if selected.symbol == "sys.executable":
+            selected = Value(known=True, constant="python", literal_only=True)
+        executable_node = override if override is not None else self.argv_node(arg, 0, value)
+        assumptions = [
+            "Static overapproximation; feasibility requires human review.",
+            "Process model assumes shell=False/default; platform and program availability are unknown.",
+        ]
+        if self.resolve(call.func, env) != symbol:
+            assumptions.append("Sink identity depends on a conditional alias binding.")
+        if "subprocess.executable" in self.config.rules:
+            self.record_sink(
+                call,
+                symbol,
+                env,
+                rules["subprocess.executable"],
+                executable_node,
+                selected,
+                assumptions + ["Input may select the executable program."],
+            )
+        if not (selected.known and isinstance(selected.constant, str)):
+            self.diagnostic(
+                "unsupported_process_execution",
+                "Executable identity is unresolved; interpreter argument semantics are unknown.",
+                call,
+            )
+            return True
+        if value.elements is None:
+            self.diagnostic(
+                "unsupported_process_execution",
+                "String or opaque argv platform parsing is not modeled for interpreter arguments.",
+                call,
+            )
+            return True
+        argv = tuple(
+            item.constant if item.known and isinstance(item.constant, str) else None
+            for item in value.elements
+        )
+        slots = interpreter_slots(selected.constant, argv)
+        if slots is None:
+            self.diagnostic(
+                "unsupported_process_execution",
+                "Interpreter options are unresolved or outside the modeled option set.",
+                call,
+            )
+            if "subprocess.interpreter" in self.config.rules:
+                for index, item in enumerate(value.elements[1:], 1):
+                    if not item.known:
+                        self.record_sink(
+                            call,
+                            symbol,
+                            env,
+                            rules["subprocess.interpreter"],
+                            self.argv_node(arg, index, value),
+                            item,
+                            assumptions
+                            + [
+                                "Unresolved interpreter options may let this value select code or a script."
+                            ],
+                        )
+        elif "subprocess.interpreter" in self.config.rules:
+            for index in slots:
+                self.record_sink(
+                    call,
+                    symbol,
+                    env,
+                    rules["subprocess.interpreter"],
+                    self.argv_node(arg, index, value),
+                    value.elements[index],
+                    assumptions + ["Input selects interpreter code, a module, or a script path."],
+                )
+        return True
+
+    @staticmethod
+    def argv_node(arg: ast.expr | None, index: int, value: Value) -> ast.expr | None:
+        if isinstance(arg, (ast.List, ast.Tuple)) and index < len(arg.elts):
+            return arg.elts[index]
+        if arg is not None and value.elements is not None:
+            return ast.copy_location(
+                ast.Subscript(value=arg, slice=ast.Constant(index), ctx=ast.Load()), arg
+            )
+        return arg
+
     def assign(self, target: ast.expr, value: Value, env: Environment, node: ast.AST) -> None:
         if isinstance(target, ast.Name):
             env[target.id] = self.advance(value, node, "assignment", f"Assigned to {target.id}")
@@ -475,8 +722,49 @@ class Analyzer:
             self.diagnostic(
                 "unsupported_mutation", "Attribute/container mutation is not modeled.", node
             )
+            # Any alias may name the mutated container. Discard precise argv slots
+            # rather than retaining a stale literal executable after a write.
+            for name, previous in list(env.items()):
+                if previous.elements is not None:
+                    env[name] = Value(
+                        unresolved=(
+                            self.step(
+                                node, "unresolved_mutation", "Container contents may have changed"
+                            ),
+                        )
+                    )
             for name in assigned_names(target):
                 env[name] = EMPTY
+
+    def model_parameters(
+        self,
+        node: ast.FunctionDef | ast.AsyncFunctionDef,
+        env: Environment,
+    ) -> dict[str, ParameterKind]:
+        positional = node.args.posonlyargs + node.args.args
+        defaults = dict(
+            zip(
+                [param.arg for param in positional[len(positional) - len(node.args.defaults) :]],
+                node.args.defaults,
+                strict=True,
+            )
+        )
+        defaults.update(
+            {
+                param.arg: default
+                for param, default in zip(node.args.kwonlyargs, node.args.kw_defaults, strict=True)
+                if default is not None
+            }
+        )
+
+        def resolve(expr: ast.expr) -> str | None:
+            return self.resolve(expr, env)
+
+        route = is_fastapi_route(node, resolve)
+        return {
+            param.arg: parameter_kind(param, defaults.get(param.arg), route, resolve)
+            for param in positional + node.args.kwonlyargs
+        }
 
     def transfer(self, stmt: ast.AST | None, env: Environment) -> Environment:
         env = dict(env)
@@ -507,7 +795,27 @@ class Analyzer:
                 )
                 env.update({"eval": EMPTY, "exec": EMPTY})
         elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                # Later module assignments must not invent a registered route.
+                kinds = self.model_parameters(stmt, env)
+                previous_kinds = self.parameter_models.get(stmt)
+                if previous_kinds is not None and kinds != previous_kinds:
+                    self.diagnostic(
+                        "entrypoint_uncertainty",
+                        "Conditional definition bindings disagree about request parameter models.",
+                        stmt,
+                    )
+                    kinds = {
+                        name: kind if previous_kinds.get(name) == kind else "caller"
+                        for name, kind in kinds.items()
+                    }
+                self.parameter_models[stmt] = kinds
             env[stmt.name] = EMPTY
+            if isinstance(stmt, ast.ClassDef) and any(
+                self.resolve(base, env) in {"pydantic.BaseModel", "pydantic.model"}
+                for base in stmt.bases
+            ):
+                env[stmt.name] = Value(symbol="pydantic.model")
             for decorator in stmt.decorator_list:
                 self.expression(decorator, env)
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -558,8 +866,9 @@ class Analyzer:
             return env
         label = f"{'if' if truth else 'unless'} {ast.unparse(condition)} (line {condition.lineno})"
         step = self.step(condition, "condition", label)
-        return {
-            key: replace(
+
+        def condition_value(value: Value) -> Value:
+            return replace(
                 value,
                 traces=tuple(
                     replace(
@@ -569,9 +878,14 @@ class Analyzer:
                     )
                     for trace in value.traces
                 ),
+                elements=(
+                    tuple(condition_value(item) for item in value.elements)
+                    if value.elements is not None
+                    else None
+                ),
             )
-            for key, value in env.items()
-        }
+
+        return {key: condition_value(value) for key, value in env.items()}
 
     def run_scope(self, statements: list[ast.stmt], initial: Environment) -> Environment:
         graph = Builder().build(statements)
@@ -611,9 +925,21 @@ class Analyzer:
 
     def analyze(self, tree: ast.Module) -> tuple[list[Finding], list[Diagnostic]]:
         module_env = self.run_scope(tree.body, {})
+
         # Global names are available only as resolved symbols/constants. Cross-scope
         # provenance is Phase 2; do not attribute a global path to a function caller.
-        global_env = {name: replace(value, traces=()) for name, value in module_env.items()}
+        def without_origins(value: Value) -> Value:
+            return replace(
+                value,
+                traces=(),
+                elements=(
+                    tuple(without_origins(item) for item in value.elements)
+                    if value.elements is not None
+                    else None
+                ),
+            )
+
+        global_env = {name: without_origins(value) for name, value in module_env.items()}
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 self.scope = node.name
@@ -621,10 +947,23 @@ class Analyzer:
                 env.update({name: EMPTY for name in scope_bindings(node.body)})
                 parameters = node.args.posonlyargs + node.args.args + node.args.kwonlyargs
                 parameters += [a for a in (node.args.vararg, node.args.kwarg) if a]
+                kinds = self.parameter_models.get(node, {})
                 for param in parameters:
-                    env[param.arg] = self.source_value(
-                        param, "caller_parameter", f"Caller parameter {param.arg}"
-                    )
+                    kind = kinds.get(param.arg, "caller")
+                    if kind in {"fastapi.request", "django.request"}:
+                        env[param.arg] = Value(symbol=kind)
+                    else:
+                        network = kind == "network" and param not in (
+                            node.args.vararg,
+                            node.args.kwarg,
+                        )
+                        env[param.arg] = self.source_value(
+                            param,
+                            "network_request" if network else "caller_parameter",
+                            f"FastAPI request parameter {param.arg}"
+                            if network
+                            else f"Caller parameter {param.arg}",
+                        )
                 self.run_scope(node.body, env)
             elif isinstance(node, ast.ClassDef):
                 self.diagnostic(
